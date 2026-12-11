@@ -137,7 +137,8 @@ func TestADTSFailureSwitchesToEncodedAudio(t *testing.T) {
 	}
 }
 
-// The segment muxer prints two lines per output on its way out; a run with
+// The segment muxer prints two lines per output on its way out, three for an
+// output that got nothing (a run that failed on its first packet); a run with
 // a dozen outputs pushed the error out of the 15-line tail.
 func TestStderrTailDropsMuxerNoise(t *testing.T) {
 	var b strings.Builder
@@ -145,6 +146,7 @@ func TestStderrTailDropsMuxerNoise(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		b.WriteString("[segment @ 0x1] Opening '/webtor/data1/x/runs/seek-0.000/s1.m3u8.ffmpeg.tmp' for writing\n")
 		b.WriteString("[out#4/segment @ 0x1] video:0KiB audio:0KiB subtitle:5KiB other streams:0KiB global headers:0KiB muxing overhead: unknown\n")
+		b.WriteString("[out#4/segment @ 0x1] Output file is empty, nothing was encoded\n")
 	}
 	b.WriteString("Conversion failed!\n")
 	path := filepath.Join(t.TempDir(), "ffmpeg.err")

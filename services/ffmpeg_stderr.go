@@ -151,9 +151,10 @@ func failureKey(tail string) string {
 }
 
 // muxerNoisePattern matches what the segment muxer prints on its way out for
-// every output -- one playlist rewrite and one size summary each. A run with
-// a dozen outputs pushed the actual error out of the tail with them.
-var muxerNoisePattern = regexp.MustCompile(`Opening '.*' for writing|muxing overhead`)
+// every output -- one playlist rewrite and one size summary each, and an
+// "empty" notice for each output a failed first packet left without data. A
+// run with a dozen outputs pushed the actual error out of the tail with them.
+var muxerNoisePattern = regexp.MustCompile(`Opening '.*' for writing|muxing overhead|Output file is empty`)
 
 func isMuxerNoise(l string) bool {
 	return muxerNoisePattern.MatchString(l)
