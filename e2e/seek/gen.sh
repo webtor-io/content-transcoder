@@ -97,6 +97,10 @@ H264="-c:v libx264 -preset veryfast -sc_threshold 0"
 # into the file, after the AAC's priming).
 [ -f kf5.ts ] || $F -f lavfi -i "$V" -f lavfi -i "$AVA" -t 95 -map 0:v -map 1:a $H264 -g 100000 -keyint_min 100000 -bf 3 \
   -force_key_frames "expr:eq(n,0)+eq(mod(n+120,240),0)" -c:a aac -b:a 96k kf5.ts
+# MPEG-TS, video only, no B-frames, keyframes every 10 s: the seek to 30
+# lands on the keyframe's own PES (its DTS is the seek target), which
+# TestCopyRoute_RealFFmpegH264Lead rewrites.
+[ -f kf10_bf0.ts ] || $F -f lavfi -i "$V" -t 70 $H264 -g 240 -keyint_min 240 -bf 0 kf10_bf0.ts
 # AVI, time base 1001/24000, keyframes at 0 and 70.9 s: a seek to 60 reaches
 # the first frame rounded to -1439 ticks (the probe's clamp).
 [ -f avi_tick.avi ] || $F -f lavfi -i "testsrc2=size=640x360:rate=24000/1001" -t 95 $H264 -bf 0 -g 100000 -keyint_min 100000 \

@@ -90,9 +90,10 @@ func TestCopyRoute_RealFFmpegStart(t *testing.T) {
 
 // copyRunFiles names a finished run's output: its directory and the
 // output names (without extension) of the video and of the first subtitle
-// track ("" without one).
+// track ("" without one); opts are the options its last process ran with.
 type copyRunFiles struct {
 	dir, video, subs string
+	opts             ParamOptions
 }
 
 // realCopySeek opens an old-route session on src, seeks it to at (a
@@ -142,6 +143,10 @@ func realCopySeek(t *testing.T, src string, at float64) (float64, copyRunFiles) 
 	}
 	sess := sm.Get(created.ID)
 	for i := 0; i < 600 && !sess.runIsCompleted(); i++ {
+		// A failed run starts again on the player's next request.
+		if !sess.IsRunning() {
+			_ = sess.EnsureRunning()
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !sess.runIsCompleted() {
@@ -150,7 +155,7 @@ func realCopySeek(t *testing.T, src string, at float64) (float64, copyRunFiles) 
 	if !sess.h.primary[0].IsCopy() {
 		t.Fatal("not the copy route")
 	}
-	files := copyRunFiles{dir: sess.run.OutputDir(), video: strings.TrimSuffix(sess.h.primary[0].GetPlaylistName(), ".m3u8")}
+	files := copyRunFiles{dir: sess.run.OutputDir(), video: strings.TrimSuffix(sess.h.primary[0].GetPlaylistName(), ".m3u8"), opts: sess.run.options()}
 	if len(sess.h.subs) > 0 {
 		files.subs = strings.TrimSuffix(sess.h.subs[0].GetPlaylistName(), ".m3u8")
 	}
@@ -298,27 +303,12 @@ func TestCopyRoute_RealFFmpegTickRounding(t *testing.T) {
 // priming) -- and its PTS in seg.
 func firstFrameMovieTime(t *testing.T, source, seg string) (movie, pts float64) {
 	t.Helper()
-	md5s := func(args ...string) []string {
-		out, err := exec.Command("ffmpeg", append([]string{"-nostdin", "-v", "error"}, append(args, "-f", "framemd5", "-")...)...).Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var res []string
-		for _, l := range strings.Split(string(out), "\n") {
-			if l == "" || l[0] == '#' {
-				continue
-			}
-			f := strings.Split(l, ",")
-			res = append(res, strings.TrimSpace(f[len(f)-1]))
-		}
-		return res
-	}
-	first := md5s("-i", seg, "-map", "0:v:0", "-frames:v", "1")
+	first := frameMD5s(t, "-i", seg, "-map", "0:v:0", "-frames:v", "1")
 	if len(first) != 1 {
 		t.Fatalf("no frame in %s", seg)
 	}
 	n := -1
-	for i, m := range md5s("-i", source, "-map", "0:v:0") {
+	for i, m := range frameMD5s(t, "-i", source, "-map", "0:v:0") {
 		if m == first[0] {
 			n = i
 			break
@@ -355,4 +345,23 @@ func firstFrameMovieTime(t *testing.T, source, seg string) (movie, pts float64) 
 		t.Fatalf("first packet of %s: %q", seg, out)
 	}
 	return float64(n)/24 + vs - fs, pts
+}
+
+// frameMD5s decodes what FFmpeg's input args name and returns the MD5 of
+// every frame, in order.
+func frameMD5s(t *testing.T, args ...string) []string {
+	t.Helper()
+	out, err := exec.Command("ffmpeg", append([]string{"-nostdin", "-v", "error"}, append(args, "-f", "framemd5", "-")...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if l == "" || l[0] == '#' {
+			continue
+		}
+		f := strings.Split(l, ",")
+		res = append(res, strings.TrimSpace(f[len(f)-1]))
+	}
+	return res
 }

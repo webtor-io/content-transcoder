@@ -54,6 +54,19 @@ func copiedAudioMuxFailure(tail string) bool {
 	return copiedAudioMuxPattern.MatchString(tail)
 }
 
+// h264StartcodeMissing reports a run the mpegts muxer stopped at its first
+// copied H.264 packet: "h264 bitstream malformed, no startcode found"
+// (FFmpeg 8.1.3, libavformat/mpegtsenc.c check_h26x_startcode, which
+// refuses only a stream's first packet). Seen after a seek into an MPEG-TS
+// whose PES began with the last 119 bytes of the access unit before the
+// keyframe: FFmpeg's parser, reset by the seek, puts them in front of the
+// keyframe's start code, and every restart lands on the same packet.
+// h264_mp4toannexb, which the message suggests, leaves an Annex B stream
+// as it is; h264_metadata drops the bytes (NormalizeH264).
+func h264StartcodeMissing(tail string) bool {
+	return strings.Contains(tail, "h264 bitstream malformed, no startcode found")
+}
+
 const (
 	// stderrTailBytes bounds what is read back from ffmpeg.err: the cause
 	// of a failure sits near the end, and a long run's stderr grew to 1.7 MB
@@ -138,9 +151,10 @@ func failureKey(tail string) string {
 }
 
 // muxerNoisePattern matches what the segment muxer prints on its way out for
-// every output -- one playlist rewrite and one size summary each. A run with
-// a dozen outputs pushed the actual error out of the tail with them.
-var muxerNoisePattern = regexp.MustCompile(`Opening '.*' for writing|muxing overhead`)
+// every output -- one playlist rewrite and one size summary each, and an
+// "empty" notice for each output a failed first packet left without data. A
+// run with a dozen outputs pushed the actual error out of the tail with them.
+var muxerNoisePattern = regexp.MustCompile(`Opening '.*' for writing|muxing overhead|Output file is empty`)
 
 func isMuxerNoise(l string) bool {
 	return muxerNoisePattern.MatchString(l)
