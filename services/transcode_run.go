@@ -583,12 +583,19 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		if r.seekTime == 0 && timestampsFailure(tail) {
 			r.fallbacks.Lenient = true
 		}
+		// The mpegts muxer refused the first copied H.264 packet: every
+		// restart lands on the same one. The video goes through
+		// h264_metadata from the next start.
+		if h264StartcodeMissing(tail) {
+			r.fallbacks.NormalizeH264 = true
+		}
 		after := r.fallbacks
 		r.mu.Unlock()
 		if after != before {
 			r.logger.WithFields(log.Fields{
-				"encodeAudio": after.EncodeAudio,
-				"lenient":     after.Lenient,
+				"encodeAudio":   after.EncodeAudio,
+				"lenient":       after.Lenient,
+				"normalizeH264": after.NormalizeH264,
 			}).Warn("run: switching FFmpeg options for this source from the next start")
 			if r.onFallbacks != nil {
 				r.onFallbacks(fallbackKey(r.hashDir, r.h), after)

@@ -194,6 +194,14 @@ type ParamOptions struct {
 	// completed run, no restart), so it is set only for a source that
 	// failed on timestamps (see timestampsFailure).
 	Lenient bool
+	// NormalizeH264 puts a copied H.264 video through h264_metadata, which
+	// writes every packet back from the NAL units it parses: what comes
+	// before the first start code is dropped, the NAL units stay as they
+	// were. Set after the mpegts muxer refused a source's first copied
+	// packet (h264StartcodeMissing). Not the default: a packet the filter
+	// cannot parse is an error, fatal under -xerror, where the copy passed
+	// it on.
+	NormalizeH264 bool
 }
 
 func (h *HLS) GetFFmpegParams(out string) ([]string, error) {
@@ -440,6 +448,10 @@ func (h *HLSStream) ffmpegParams(out string, opts ParamOptions) []string {
 	codec := h.codecParams(opts)
 	if codec[len(codec)-1] != "copy" {
 		params = append(params, "-break_non_keyframes", "1")
+	} else if h.st == Video && opts.NormalizeH264 {
+		// A copied video here is H.264 (codecParams); passthrough's goes
+		// out through fmp4Params.
+		params = append(params, "-bsf:v", "h264_metadata")
 	}
 
 	params = append(params, codec...)
