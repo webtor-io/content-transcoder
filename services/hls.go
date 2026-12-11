@@ -197,10 +197,10 @@ type ParamOptions struct {
 	// NormalizeH264 puts a copied H.264 video through h264_metadata, which
 	// writes every packet back from the NAL units it parses: what comes
 	// before the first start code is dropped, the NAL units stay as they
-	// were. Set after the mpegts muxer refused a source's first copied
-	// packet (h264StartcodeMissing). Not the default: a packet the filter
-	// cannot parse is an error, fatal under -xerror, where the copy passed
-	// it on.
+	// were. Set after the mpegts muxer refused the first copied packet of
+	// a source's seek (h264StartcodeMissing), and used on its seek runs
+	// only (startLocked): a packet the filter cannot parse is an error,
+	// fatal under the -xerror of a run from 0, where the copy passed it on.
 	NormalizeH264 bool
 }
 

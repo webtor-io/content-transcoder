@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -84,8 +85,11 @@ func TestNormalizeH264_OnlyTheCopiedH264Video(t *testing.T) {
 
 // A copy seek the mpegts muxer stopped at its first H.264 packet failed
 // all 6 starts of the session the same way. After the first, the source's
-// runs -- from 0 too -- put the video through h264_metadata; any other
-// failure changes nothing.
+// seek runs put the video through h264_metadata. Its runs from 0 do not:
+// they keep -xerror, under which a packet the filter cannot parse fails a
+// run the plain copy plays (FFmpeg 8.1.3, one damaged slice header: exit
+// 183 with the filter, 0 without). Any other failure, and the same one on
+// a run from 0, changes nothing.
 func TestH264StartcodeFailureNormalizesTheSource(t *testing.T) {
 	h := testHLS(testStream(0, "video", "h264"), testStream(1, "audio", "aac"))
 	m := NewRunManager()
@@ -111,11 +115,22 @@ func TestH264StartcodeFailureNormalizesTheSource(t *testing.T) {
 	if got := fail(dir, 270, h264StartcodeStderr); got != (ParamOptions{NormalizeH264: true}) {
 		t.Fatalf("fallbacks = %+v, want NormalizeH264 only", got)
 	}
-	m.mu.Lock()
-	from0 := m.newRunLocked(runKey(dir, 0), dir, 0, "http://src/f.ts", h)
-	m.mu.Unlock()
-	if !from0.fallbacks.NormalizeH264 {
-		t.Error("the source's later runs must start with h264_metadata")
+	fakeFFmpeg(t)
+	orig := probeRunStart
+	probeRunStart = func(context.Context, string, string, float64) (float64, error) { return 0, os.ErrInvalid }
+	t.Cleanup(func() { probeRunStart = orig })
+	for _, seek := range []float64{30, 0} {
+		r, err := m.Acquire(dir, seek, "http://src/f.ts", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := strings.Join(r.cmd.Args[1:], " ")
+		if filter, xerror := strings.Contains(args, "-bsf:v h264_metadata -c:v copy"), strings.Contains(args, "-xerror"); filter != (seek > 0) || xerror != (seek == 0) {
+			t.Errorf("seek %v: h264_metadata %v, -xerror %v: %s", seek, filter, xerror, args)
+		}
+	}
+	if got := fail(t.TempDir(), 0, h264StartcodeStderr); got != (ParamOptions{}) {
+		t.Errorf("a run from 0 never gets the filter: its failure must change nothing: %+v", got)
 	}
 	if got := fail(t.TempDir(), 270, "[vost#0:0/copy @ 0x1] Error submitting a packet to the muxer: Invalid data found when processing input\nConversion failed!\n"); got != (ParamOptions{}) {
 		t.Errorf("another muxer failure must change nothing: %+v", got)

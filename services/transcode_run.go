@@ -308,7 +308,12 @@ func (r *TranscodeRun) startLocked() error {
 	// The process's generation exists before its arguments: a passthrough
 	// run names its init segments after it (passthrough_output.go).
 	gen := newRunGeneration()
-	params, err := r.h.ffmpegParamsFor(r.outputDir, r.fallbacks, gen)
+	opts := r.fallbacks
+	// h264_metadata is for the packet a seek lands on. A run from 0 reads
+	// the stream as the plain copy does, under -xerror, where a packet the
+	// filter cannot parse would fail a run the copy played to the end.
+	opts.NormalizeH264 = opts.NormalizeH264 && r.seekTime > 0
+	params, err := r.h.ffmpegParamsFor(r.outputDir, opts, gen)
 	if err != nil {
 		return errors.Wrap(err, "failed to get ffmpeg params")
 	}
@@ -583,10 +588,11 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		if r.seekTime == 0 && timestampsFailure(tail) {
 			r.fallbacks.Lenient = true
 		}
-		// The mpegts muxer refused the first copied H.264 packet: every
-		// restart lands on the same one. The video goes through
-		// h264_metadata from the next start.
-		if h264StartcodeMissing(tail) {
+		// The mpegts muxer refused the first copied H.264 packet of a seek:
+		// every restart lands on the same one. The video of the source's
+		// seek runs goes through h264_metadata from the next start; runs
+		// from 0 never get it (startLocked).
+		if r.seekTime > 0 && h264StartcodeMissing(tail) {
 			r.fallbacks.NormalizeH264 = true
 		}
 		after := r.fallbacks
