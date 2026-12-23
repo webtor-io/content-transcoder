@@ -166,9 +166,9 @@ func (s *ContentProbe) localProbe(ctx context.Context, input string) (*cp.ProbeR
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to parse url")
 	}
-	cmdText := fmt.Sprintf("%s -show_format -show_streams -print_format json '%s'", ffprobe, parsedURL.String())
+	cmdText := fmt.Sprintf("%s -format_whitelist %s -show_format -show_streams -print_format json '%s'", ffprobe, inputFormats, parsedURL.String())
 	log.WithField("cmd", redactSecrets(cmdText)).Info("running ffprobe command")
-	cmd := exec.Command(ffprobe, "-show_format", "-show_streams", "-print_format", "json", parsedURL.String())
+	cmd := exec.Command(ffprobe, "-format_whitelist", inputFormats, "-show_format", "-show_streams", "-print_format", "json", parsedURL.String())
 	var bufOut bytes.Buffer
 	var bufErr bytes.Buffer
 	cmd.Stdout = &bufOut

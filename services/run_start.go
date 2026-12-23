@@ -137,7 +137,7 @@ func ffmpegSeekFirstPacket(ctx context.Context, sourceURL string, stream string,
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeRunStartTimeout)
 	defer cancel()
-	args := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "http,https,tcp,tls"}
+	args := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "http,https,tcp,tls", "-format_whitelist", inputFormats}
 	args = append(args, copySeekInput(seek)...)
 	args = append(args, "-i", sourceURL, "-map", "0:"+stream, "-c", "copy", "-frames:v", "1", "-f", "framecrc", "-")
 	out, err := exec.CommandContext(ctx, ffmpegPath, args...).Output()

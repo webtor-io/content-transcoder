@@ -56,7 +56,7 @@ func TestPassthroughParams(t *testing.T) {
 			"-hls_fmp4_init_filename %[1]s-init-%[2]s.mp4 -hls_segment_filename /out/%[1]s-%%d.m4s /out/%[1]s.m3u8.ffmpeg", prefix, testGen)
 	}
 	want := strings.Join([]string{
-		"-filter_threads 2 -threads 2 -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -fix_sub_duration -i http://src/movie.mkv?api-key=K -xerror -seekable 1",
+		"-filter_threads 2 -threads 2 -format_whitelist " + inputFormats + " -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -fix_sub_duration -i http://src/movie.mkv?api-key=K -xerror -seekable 1",
 		"-map 0:0 -c:v copy -bsf:v hevc_mp4toannexb -tag:v hvc1 " + hls("v0-2160"),
 		"-map 0:1 -c:a copy " + hls("a0"),
 		"-map 0:2 -c:a libfdk_aac -ac 2 " + hls("a1"),
@@ -617,7 +617,7 @@ func TestFFmpegSeekStartArgs(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 	b, _ := os.ReadFile(argsFile)
-	want := "-nostdin -v error -protocol_whitelist http,https,tcp,tls " + strings.Join(copySeekInput(30), " ") +
+	want := "-nostdin -v error -protocol_whitelist http,https,tcp,tls -format_whitelist " + inputFormats + " " + strings.Join(copySeekInput(30), " ") +
 		" -i http://src/movie.mkv?api-key=K -map 0:3 -c copy -frames:v 1 -f framecrc -"
 	if strings.TrimSpace(string(b)) != want {
 		t.Errorf("args\n got %s\nwant %s", b, want)

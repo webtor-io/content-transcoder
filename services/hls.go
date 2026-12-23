@@ -271,6 +271,7 @@ func (h *HLS) ffmpegParamsFor(out string, opts ParamOptions, gen string) ([]stri
 	// instead of failing: a run pacing holds frozen leaves its connection
 	// idle, and torrent-http-proxy retries a lost seeder on another pod.
 	params = append(params,
+		"-format_whitelist", inputFormats,
 		"-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5",
 		"-fix_sub_duration",
 		"-i", parsedURL.String(),
