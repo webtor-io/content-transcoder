@@ -97,6 +97,7 @@ var buildPassthroughParams = func(h *HLS, in *u.URL, out string, opts ParamOptio
 		params = append(params, "-filter_threads", strconv.Itoa(t), "-threads", strconv.Itoa(t))
 	}
 	params = append(params,
+		"-format_whitelist", inputFormats,
 		"-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5",
 		"-fix_sub_duration",
 		"-i", in.String(),

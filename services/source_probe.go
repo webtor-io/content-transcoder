@@ -525,6 +525,7 @@ func sourceProbeArgs(sourceURL string, stream int) []string {
 	return []string{
 		"-v", "error",
 		"-protocol_whitelist", "http,https,tcp,tls",
+		"-format_whitelist", inputFormats,
 		"-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
 		"-probesize", sourceProbeSize,
 		"-select_streams", fmt.Sprintf("%d", stream),
