@@ -457,7 +457,7 @@ func watchFirstSegment(playlist string, started time.Time, done <-chan struct{},
 	t := time.NewTicker(firstSegmentPoll)
 	defer t.Stop()
 	for {
-		if fi, err := os.Stat(playlist); err == nil && !fi.ModTime().Before(started) {
+		if writtenSince(playlist, started) {
 			d := time.Since(started)
 			metricRunFirstSegmentSeconds.WithLabelValues(mode, start).Observe(d.Seconds())
 			found(d)
@@ -469,6 +469,17 @@ func watchFirstSegment(playlist string, started time.Time, done <-chan struct{},
 		case <-t.C:
 		}
 	}
+}
+
+func writtenSince(path string, t time.Time) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.ModTime().Before(t)
+}
+
+// closedSegment reports whether the process started at started closed a segment
+// of the primary stream (see watchFirstSegment).
+func (r *TranscodeRun) closedSegment(started time.Time) bool {
+	return r.h != nil && len(r.h.primary) > 0 && writtenSince(r.h.primary[0].GetPlaylistPath(r.outputDir)+".ffmpeg", started)
 }
 
 // runMode is the run's metrics mode (runMode* constants), or "" when the run
@@ -561,8 +572,9 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		// done closes, so no restart can have truncated it yet.
 		metricFFmpegFailuresTotal.WithLabelValues(failureCause(tail, reason)).Inc()
 		// Only a run from 0 that gave nothing: a source that turns bt2020c
-		// midway dies on the same line, and plays up to there.
-		bt2020c := r.seekTime == 0 && firstSegment == 0 && bt2020cRefused(filepath.Join(r.outputDir, "ffmpeg.err"))
+		// midway dies on the same line, and plays up to there. The file, not
+		// firstSegment: its poll can miss a segment closed just before the end.
+		bt2020c := r.seekTime == 0 && !r.closedSegment(started) && bt2020cRefused(filepath.Join(r.outputDir, "ffmpeg.err"))
 		// A copied AAC stream the mpegts muxer cannot wrap: every restart
 		// would die the same way. The next start encodes the audio instead
 		// (a restart the player's next request triggers anyway), and so do

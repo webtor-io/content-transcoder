@@ -128,23 +128,19 @@ func TestBT2020CMidwayIsNotRefused(t *testing.T) {
 	noSourceProbe(t)
 	web, sm := passthroughWeb(t, 1920, 1080, nil)
 	starts := failingFFmpeg(t, `case "$*" in *"-ss "[1-9]*) set --;; esac
-for a; do case "$a" in *v0-1080.m3u8.ffmpeg) echo '#EXTM3U' > "$a"; sleep 1;; esac; done`, bt2020cStderr)
+for a; do case "$a" in *v0-1080.m3u8.ffmpeg) echo '#EXTM3U' > "$a";; esac; done`, bt2020cStderr)
 	var created sessionCreateResponse
 	if err := json.Unmarshal(postSession(web, "").Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
 	sess := sm.Get(created.ID)
-	run := sess.run
-	<-run.done
-	if run.firstSegment == 0 {
-		t.Fatal("the fake FFmpeg gave no segment")
-	}
+	<-sess.run.done // at once: the poll for the first segment may have missed it
 	if err := sess.Seek(600); err != nil {
 		t.Fatal(err)
 	}
 	<-sess.run.done
-	if n := starts(); n != 2 || sess.run.firstSegment != 0 {
-		t.Fatalf("%d FFmpeg starts, first segment of the seek %v", n, sess.run.firstSegment)
+	if n := starts(); n != 2 {
+		t.Fatalf("%d FFmpeg starts, want 2", n)
 	}
 	if w := postSession(web, ""); w.Code != http.StatusOK {
 		t.Errorf("a new session: %d %q, want 200", w.Code, w.Body.String())
@@ -157,5 +153,30 @@ for a; do case "$a" in *v0-1080.m3u8.ffmpeg) echo '#EXTM3U' > "$a"; sleep 1;; es
 	web.handler.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Errorf("a legacy open: %d %q, want 200", w.Code, w.Body.String())
+	}
+}
+
+// A seek that comes before the run from 0 dies has a run of its own, started
+// before the refusal: it is not restarted either.
+func TestBT2020CRefusalReachesARunAlreadyStarted(t *testing.T) {
+	noSourceProbe(t)
+	web, sm := passthroughWeb(t, 1920, 1080, nil)
+	starts := failingFFmpeg(t, `case "$*" in *"-ss "[1-9]*) ;; *) sleep 1;; esac`, bt2020cStderr)
+	var created sessionCreateResponse
+	if err := json.Unmarshal(postSession(web, "").Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	sess := sm.Get(created.ID)
+	first := sess.run
+	if err := sess.Seek(600); err != nil {
+		t.Fatal(err)
+	}
+	<-first.done
+	<-sess.run.done
+	if err := sess.EnsureRunning(); err != ErrRestartLimit {
+		t.Errorf("the next poll: %v, want %v", err, ErrRestartLimit)
+	}
+	if n := starts(); n != 2 {
+		t.Errorf("%d FFmpeg starts, want 2", n)
 	}
 }

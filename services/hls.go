@@ -204,8 +204,8 @@ type ParamOptions struct {
 	// fatal under the -xerror of a run from 0, where the copy passed it on.
 	NormalizeH264 bool
 	// RefuseBT2020C refuses the source (ErrBT2020CNotSupported) instead of
-	// starting FFmpeg. Set after a run died on its colour matrix, as every
-	// other start of the source would (bt2020cRefused).
+	// starting FFmpeg. Set after a run from 0 died on its colour matrix before
+	// the first segment (bt2020cRefused).
 	RefuseBT2020C bool
 }
 
