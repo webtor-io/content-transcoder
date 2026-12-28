@@ -560,6 +560,9 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		// was logged, 15% of runs failed with no trace of why. Read before
 		// done closes, so no restart can have truncated it yet.
 		metricFFmpegFailuresTotal.WithLabelValues(failureCause(tail, reason)).Inc()
+		// Only a run from 0 that gave nothing: a source that turns bt2020c
+		// midway dies on the same line, and plays up to there.
+		bt2020c := r.seekTime == 0 && firstSegment == 0 && bt2020cRefused(filepath.Join(r.outputDir, "ffmpeg.err"))
 		// A copied AAC stream the mpegts muxer cannot wrap: every restart
 		// would die the same way. The next start encodes the audio instead
 		// (a restart the player's next request triggers anyway), and so do
@@ -595,6 +598,9 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		if r.seekTime > 0 && h264StartcodeMissing(tail) {
 			r.fallbacks.NormalizeH264 = true
 		}
+		if bt2020c {
+			r.fallbacks.RefuseBT2020C = true
+		}
 		after := r.fallbacks
 		r.mu.Unlock()
 		if after != before {
@@ -602,6 +608,7 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 				"encodeAudio":   after.EncodeAudio,
 				"lenient":       after.Lenient,
 				"normalizeH264": after.NormalizeH264,
+				"refuseBT2020C": after.RefuseBT2020C,
 			}).Warn("run: switching FFmpeg options for this source from the next start")
 			if r.onFallbacks != nil {
 				r.onFallbacks(fallbackKey(r.hashDir, r.h), after)

@@ -345,6 +345,15 @@ func (s *Session) LastAccess() time.Time {
 	return s.lastAccess
 }
 
+// restartsSpentLocked reports that the session's run is not to be restarted:
+// the budget is used up, or the run died of what no restart cures. The second
+// is answered as the first, not with the 415 a new session gets: on a playlist
+// web-ui takes only the restart limit for final, and would poll a 415 to its
+// deadline. Caller holds mu.
+func (s *Session) restartsSpentLocked() bool {
+	return s.restartFails >= maxConsecutiveRestarts || (s.run != nil && s.run.options().RefuseBT2020C)
+}
+
 // EnsureRunning re-acquires the FFmpeg run if it's not currently running.
 // Used by playlist handlers to restart after inactivity-based release.
 func (s *Session) EnsureRunning() error {
@@ -363,7 +372,7 @@ func (s *Session) EnsureRunning() error {
 	if s.run != nil && s.run.IsCompleted() {
 		return nil
 	}
-	if s.restartFails >= maxConsecutiveRestarts {
+	if s.restartsSpentLocked() {
 		return ErrRestartLimit
 	}
 	// A session that never had a run (legacy GET /index.m3u8 opens one
@@ -400,7 +409,7 @@ func (s *Session) RestartForSegment(segNum int) error {
 	if s.run != nil && s.run.IsCompleted() {
 		return nil
 	}
-	if s.restartFails >= maxConsecutiveRestarts {
+	if s.restartsSpentLocked() {
 		return ErrRestartLimit
 	}
 	s.restartFails++
