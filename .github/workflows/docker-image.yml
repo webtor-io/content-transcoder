@@ -27,9 +27,9 @@ jobs:
           sudo mkdir /opt/ffmpeg
           docker export "$(docker create jrottenberg/ffmpeg:8-alpine)" | sudo tar -x -C /opt/ffmpeg
           for tool in ffmpeg ffprobe; do
-            printf '#!/bin/sh\nr=/opt/ffmpeg\nexec $r/lib/ld-musl-x86_64.so.1 --library-path $r/usr/local/lib:$r/usr/lib:$r/lib $r/usr/local/bin/%s "$@"\n' $tool | sudo tee /usr/local/bin/$tool > /dev/null
+            printf '#!/bin/sh\nr=/opt/ffmpeg\nexec $r/lib/ld-musl-x86_64.so.1 --library-path $r/usr/local/lib:$r/usr/lib:$r/lib $r/bin/%s "$@"\n' $tool | sudo tee /usr/local/bin/$tool > /dev/null
             sudo chmod +x /usr/local/bin/$tool
-            $tool -version | head -1
+            $tool -version > /tmp/version && head -1 /tmp/version
           done
       - run: go test -race -count=1 ./...
 

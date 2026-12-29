@@ -19,6 +19,10 @@ func TestInputsRefusePlaylists(t *testing.T) {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s not found", tool)
 		}
+		// Every case below expects a failure: a tool that cannot start would pass them all.
+		if out, err := exec.Command(tool, "-version").CombinedOutput(); err != nil {
+			t.Fatalf("%s does not run: %v: %s", tool, err, out)
+		}
 	}
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
