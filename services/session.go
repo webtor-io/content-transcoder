@@ -214,6 +214,19 @@ func (s *Session) Stop() {
 	s.releaseRunLocked()
 }
 
+// releaseIfIdle is Stop for a session without a request for longer than after,
+// checked together with the release: a request that came since the caller
+// looked keeps its run.
+func (s *Session) releaseIfIdle(after time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run == nil || time.Since(s.lastAccess) <= after {
+		return
+	}
+	s.logger.Info("sessionManager: releasing run due to inactivity")
+	s.releaseRunLocked()
+}
+
 // Close releases the run and removes the session's master playlist directory.
 func (s *Session) Close() {
 	s.mu.Lock()
@@ -238,7 +251,9 @@ func (s *Session) Close() {
 	s.logger.Info("session: closed")
 }
 
-// Touch updates the last access timestamp.
+// Touch updates the last access timestamp. The waits below call it on every
+// poll: a request may wait 5 min for a slow source, and the inactivity release
+// after 60 s took the run away from under it, a 504 for a viewer still there.
 func (s *Session) Touch() {
 	s.mu.Lock()
 	s.lastAccess = time.Now()
@@ -583,6 +598,7 @@ func (s *Session) waitForPlaylist(ctx context.Context, name string, timeout time
 
 		select {
 		case <-ticker.C:
+			s.Touch()
 		case <-deadline:
 			return nil, errPlaylistWaitTimeout
 		case <-ctx.Done():
@@ -632,6 +648,7 @@ func (s *Session) WaitForSegment(ctx context.Context, filename string, timeout t
 
 		select {
 		case <-ticker.C:
+			s.Touch()
 		case <-deadline:
 			return errors.Errorf("timeout waiting for segment %s", filename)
 		case <-ctx.Done():

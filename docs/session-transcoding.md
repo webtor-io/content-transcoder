@@ -527,7 +527,7 @@ This fallback only protects the video from a subtitle track that is slow. A subt
 
 ### Inactivity
 
-- **60s idle** → Session releases its run (FFmpeg may continue for other sessions)
+- **60s idle** → Session releases its run (FFmpeg may continue for other sessions). A request still waiting for a playlist, a segment or the passthrough master is not idle, for as long as its own wait lasts (up to 5 min)
 - **10min idle** → Session removed entirely
 - **Run with 0 refs** → 30s grace period, then FFmpeg stopped and directory cleaned
 

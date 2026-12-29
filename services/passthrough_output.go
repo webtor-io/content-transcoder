@@ -554,6 +554,7 @@ func (s *Session) writePassthroughMaster(ctx context.Context, timeout time.Durat
 		case <-deadline.C:
 			return errPlaylistWaitTimeout
 		case <-t.C:
+			s.Touch()
 		}
 	}
 }
