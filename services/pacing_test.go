@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -383,4 +384,41 @@ func TestReconnectIsAnInputOption(t *testing.T) {
 			t.Errorf("%s must come before -i: %v", opt, p)
 		}
 	}
+}
+
+// A segment request says which segment it waits for to the process it starts,
+// and to one started by others while it waits: with no demand that one is
+// frozen before it gets there.
+func TestSegmentRequestKeepsItsDemand(t *testing.T) {
+	fakeFFmpeg(t)
+	h := NewHLS("http://src/f", &cp.ProbeReply{Streams: []*cp.Stream{
+		{Index: 0, CodecType: "audio", CodecName: "aac", Channels: 2},
+	}}, &HLSConfig{sm: Online, aacCodec: "libfdk_aac"})
+	rm := NewRunManager()
+	defer rm.CloseAll()
+	s := NewSession(SessionConfig{ID: "resumed", HashDir: t.TempDir(), HLS: h, RunMgr: rm})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r := httptest.NewRequest("GET", "/session/resumed/a0-40.ts", nil).WithContext(ctx)
+		(&Web{}).sessionSegmentHandler(httptest.NewRecorder(), r, s, "a0-40.ts")
+	}()
+	defer func() { cancel(); <-done }()
+	wanted := func() bool {
+		s.mu.Lock()
+		run := s.run
+		s.mu.Unlock()
+		if run == nil {
+			return false
+		}
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		return run.running && run.demand == 40
+	}
+	eventually(t, "the new run knows segment 40 is wanted", wanted)
+	s.run.mu.Lock()
+	s.run.demand = -1 // as watchProcessGenLocked does
+	s.run.mu.Unlock()
+	eventually(t, "the run started meanwhile knows it too", wanted)
 }

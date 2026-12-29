@@ -402,7 +402,11 @@ func (s *Web) openSessionWith(sourceURL string, start bool, decl viewerDeclarati
 	// clients retried that dozens of times. It gets POST's 415 instead.
 	// POST keeps reaching the refusal through Start, as it always did.
 	if !start {
-		if err := hls.contentError(); err != nil {
+		err := hls.contentError()
+		if err == nil && s.sessionManager.runMgr.rememberedFallbacks(hashDir, hls).RefuseBT2020C {
+			err = ErrBT2020CNotSupported
+		}
+		if err != nil {
 			log.WithError(err).WithField("sourceURL", redactSecrets(sourceURL)).Info("session: legacy open refused")
 			return nil, route, http.StatusUnsupportedMediaType, unsupportedContentReason(err)
 		}
@@ -500,9 +504,9 @@ func (s *Web) routeFor(sourceURL, hashDir string, h *HLS, decl viewerDeclaration
 }
 
 // refusesVideo reports whether err is the old route refusing to encode the
-// video (over 1080p, or encoding disabled).
+// video (over 1080p, a matrix FFmpeg cannot scale, or encoding disabled).
 func refusesVideo(err error) bool {
-	return errors.Is(err, ErrResolutionNotSupported) || errors.Is(err, ErrTranscodingDisabled)
+	return errors.Is(err, ErrResolutionNotSupported) || errors.Is(err, ErrTranscodingDisabled) || errors.Is(err, ErrBT2020CNotSupported)
 }
 
 // Legacy routes. Before the session API (76cc495, 2026-03) a stream was
@@ -636,7 +640,7 @@ func (s *Web) legacyProbeHandler(w http.ResponseWriter, r *http.Request) {
 // the source can never be transcoded by this deployment, or "" for transient
 // internal failures (which must stay generic to avoid leaking internals).
 func unsupportedContentReason(err error) string {
-	for _, e := range []error{ErrResolutionNotSupported, ErrTranscodingDisabled, ErrNoPlayableStreams} {
+	for _, e := range []error{ErrResolutionNotSupported, ErrTranscodingDisabled, ErrNoPlayableStreams, ErrBT2020CNotSupported} {
 		if errors.Is(err, e) {
 			return e.Error()
 		}
@@ -725,6 +729,10 @@ func (s *Web) sessionSeekHandler(w http.ResponseWriter, r *http.Request, sess *S
 	}
 
 	if err := sess.Seek(t); err != nil {
+		if reason := unsupportedContentReason(err); reason != "" {
+			http.Error(w, reason, http.StatusUnsupportedMediaType)
+			return
+		}
 		log.WithError(err).WithField("sessionID", sess.id).Error("session: seek failed")
 		http.Error(w, "seek failed", http.StatusInternalServerError)
 		return
@@ -925,12 +933,6 @@ func (s *Web) sessionPlaylistHandler(w http.ResponseWriter, r *http.Request, ses
 // @Router /session/{sessionId}/{segment} [get]
 func (s *Web) sessionSegmentHandler(w http.ResponseWriter, r *http.Request, sess *Session, filename string) {
 	sess.Touch()
-
-	// The run's pacing holds FFmpeg this far ahead of what viewers ask for.
-	if n, err := parseSegmentNumber("/" + filename); err == nil {
-		sess.noteDemand(n)
-		sess.noteMediaDemand(filename)
-	}
 
 	// If FFmpeg is not running, auto-restart from the right position
 	if !sess.IsRunning() {

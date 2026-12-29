@@ -206,7 +206,7 @@ func mediaPaceWantsFrozen(paused bool, rd mediaPaceReading, lead, resumeLead flo
 // production in media time (mediaPaceWantsFrozen). Metrics carry mode
 // passthrough, and a resume counts as stalled when no primary segment
 // finishes within paceResumeStallMedia.
-func (r *TranscodeRun) paceMedia(pid int, lead time.Duration, done <-chan struct{}, tm paceTiming) {
+func (r *TranscodeRun) paceMedia(pid int, lead time.Duration, done <-chan struct{}, tm paceTiming, started time.Time) {
 	const mode = runModePassthrough
 	leadS := lead.Seconds()
 	resumeS := (lead - tm.resumeGap).Seconds()
@@ -276,11 +276,15 @@ func (r *TranscodeRun) paceMedia(pid int, lead time.Duration, done <-chan struct
 			metricRunsPaused.Dec()
 		}
 	}()
-	for {
+	for own := false; ; {
 		select {
 		case <-done:
 			return
 		case <-t.C:
+		}
+		// Until then the playlist is the one a process before this left.
+		if own = own || r.closedSegment(started); !own {
+			continue
 		}
 		rd := r.readMediaPace()
 		r.mu.Lock()

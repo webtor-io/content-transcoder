@@ -17,12 +17,13 @@ The transcoder uses a session-based model where each viewer creates a session vi
 7. Return `{ id, duration, video_route, route_reason }` to player
 
 Errors: content-level rejections (`ErrResolutionNotSupported`,
-`ErrTranscodingDisabled` — the source can never be transcoded by this
-deployment) return **415** with the reason as plain-text body, so upstream
+`ErrTranscodingDisabled`, `ErrBT2020CNotSupported` — the source can never
+be transcoded by this deployment) return **415** with the reason as plain-text body, so upstream
 UIs can show a specific message (web-ui maps the body to a localized error
 via `ClassifyError`). Transient internal failures return a generic **500**
 to avoid leaking internals. A refusal the route causes — the old route
-will not encode the video (over 1080p, or `DISABLE_VIDEO_TRANSCODING`) —
+will not encode the video (over 1080p, BT.2020 constant luminance, or
+`DISABLE_VIDEO_TRANSCODING`) —
 names the route reason in `X-Video-Route-Reason`; the body stays what it
 was. A source with nothing playable (`no video or audio stream`) is refused
 whatever the route and has no such header. When the transcoder's own look
@@ -526,7 +527,7 @@ This fallback only protects the video from a subtitle track that is slow. A subt
 
 ### Inactivity
 
-- **60s idle** → Session releases its run (FFmpeg may continue for other sessions)
+- **60s idle** → Session releases its run (FFmpeg may continue for other sessions). A request still waiting for a playlist, a segment or the passthrough master is not idle, for as long as its own wait lasts (up to 5 min)
 - **10min idle** → Session removed entirely
 - **Run with 0 refs** → 30s grace period, then FFmpeg stopped and directory cleaned
 
@@ -662,7 +663,7 @@ A run is kept from getting too far ahead of its viewers (`services/pacing.go`).
 **Why.** Measured on 2026-09-25 over 16 h of runs released for inactivity: copy runs produced a median 11 min of media, and at least 93% of it could never have been watched. For audio-only runs it was 99%, with p90 5.8 h ahead of the viewer. All of that was torrent data read from a seeder and written to the node's disk, and for re-encodes it was also CPU taken from the other runs on the pod.
 
 **How.**
-- The run tracks demand: the furthest segment number any session has requested from it. `sessionSegmentHandler` records it through `Session.noteDemand`.
+- The run tracks demand: the furthest segment number any session has requested from it. `Session.WaitForSegment` records it, on every poll of the wait.
 - A per-process loop polls every second whether the primary stream's segment `demand + lead` exists.
   - If it does, FFmpeg's process group is frozen with `SIGSTOP`.
   - It is continued with `SIGCONT` once segment `demand + lead − 60 s` no longer exists, i.e. a viewer has come within 4 minutes. The 60 s gap is hysteresis, so the run advances in bursts of about a minute.
@@ -673,7 +674,7 @@ A run is kept from getting too far ahead of its viewers (`services/pacing.go`).
 - A frozen process's source connection is not held open forever when the seeder serves the file itself (from the torrent or its file cache). The input goes through torrent-http-proxy to the seeder, whose stall guard (`STREAM_STALL_TIMEOUT`, 10 min, checked every 30 s) counts the time its handler is blocked writing to a reader that stopped. Once the buffers between them fill, a run frozen for about 10 min has its stream cut. The cut shows on resume and is picked up with a Range request: torrent-http-proxy's body retry, else `-reconnect 1 -reconnect_on_network_error 1` on the input. On the torrent path the cut also releases the seeder's hold on the torrent, which drops it 600 s later if nothing else reads it, so a resume after ~20 min has the seeder load the torrent and connect to its peers again. A file Vault has never streams from the seeder: the seeder redirects to Vault's copy and torrent-http-proxy follows the redirect, so this guard does not apply and what cuts an idle stream is up to the storage endpoint.
 - The three stalled resumes (`run_resume_stalls_total`) captured on 2026-11-24/25 were source starvation, not the pause: the seeder had no data for the piece at the byte FFmpeg resumed at. An unpaced run would wait on the same piece, so turning pacing off does not remove the stall a viewer sees.
 - Stopping a frozen run needs nothing special. Stop cancels the run's context, and `exec.CommandContext` kills the process with `SIGKILL`, which a stopped process does not hold back.
-- A new process of the run (a restart) resets demand, because segment numbers start over.
+- A new process of the run (a restart) resets demand, because segment numbers start over. A request that is still waiting sets it again.
 - Speed (`transcoder_run_speed`, the `speed` field of `run: ffmpeg ended`) is media time over the time FFmpeg was allowed to run. FFmpeg's own `speed=` counts frozen time too.
 - Metrics:
   - `transcoder_runs_paused`: processes frozen right now;
@@ -748,6 +749,7 @@ ffmpeg -ss {time} -i {url} ... -c:v h264 -preset veryfast ... -ss 0 -map 0:{copi
     - **Known gap: passthrough.** A passthrough session copies AAC ≤ 2 ch into fMP4 too (`audioOutputFor`), so USAC / xHE-AAC goes to movenc, not ADTS: nothing refuses it (FFmpeg 8.1.2, the AOT 42 FATE vector copied into fMP4 HLS under `-xerror`: exit 0, init profile 41), the fallback never fires, and the master says `CODECS="mp4a.40.2"` for an AOT 42 stream. Whether a browser plays that is unverified. Deciding it needs the object type at probe time, which content-prober's `Stream` does not carry.
   - a muxer refusing a packet of a copied audio output (`[aost#…/copy @ …] Error submitting a packet to the muxer`), only when the session copies audio because the client declared it (`copiesDeclaredAudio`) → `EncodeAudio` and `Lenient`, on seek runs too (see [Audio](#audio-multichannel-aac-and-dolby), Fallback).
   - the mpegts muxer refusing the first copied H.264 packet of a seek run (`h264 bitstream malformed, no startcode found`) → `NormalizeH264`, which puts the copied video through `-bsf:v h264_metadata` (no options: it parses each packet into NAL units and writes them back, dropping whatever comes before the first start code). Seen on an MPEG-TS whose PES began with the tail of the access unit before the keyframe: read from the start the parser gives those bytes to the frame they belong to, after a seek it puts them in front of the keyframe, and every restart of the seek died on the same packet (exit 183). `h264_mp4toannexb`, which the message suggests, leaves an Annex B stream as it is. Measured on FFmpeg 8.1.3: the failing seek runs with the filter, every decoded frame the same as reading the file from the start. Unlike the others it applies to the source's seek runs only: a run from 0 keeps `-xerror`, under which a packet the filter cannot parse fails the run (`Failed to read unit`, exit 183) where the plain copy writes it (a synthetic MPEG-TS with one damaged slice header, FFmpeg 8.1.3: exit 0 without the filter, 183 with it). A run from 0 that hits the refusal itself fails as before.
+  - FFmpeg's scaler refusing a BT.2020 constant luminance video (`src: bt2020c` on the link to `auto_scale_N`; exit 218), only when a run from 0 died before its first segment (a source that changes to bt2020c midway dies on the same line, and plays up to there) → `RefuseBT2020C`: FFmpeg is not started for the source again, by a session already open either. A source that is bt2020c only at its beginning is refused as a whole too, though a seek past that part would play. `POST /session`, a seek, a legacy open and the variants of a legacy master opened before get **415**. The session whose run found it out gets 504 on the playlist it was waiting for and then the restart limit's 503 at once, not after five more starts: web-ui takes that 503 on a playlist for final, and would poll a 415 to its buffering deadline. Remembered like the other options: per source and variant, until the pod restarts or the 8192-entry map is dropped.
 
 ### Passthrough Mode (HEVC → fMP4)
 
