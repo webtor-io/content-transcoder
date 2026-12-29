@@ -127,8 +127,10 @@ func TestBT2020CIsRefusedAfterOneStart(t *testing.T) {
 func TestBT2020CMidwayIsNotRefused(t *testing.T) {
 	noSourceProbe(t)
 	web, sm := passthroughWeb(t, 1920, 1080, nil)
+	// The sleep: Linux stamps files with a clock some milliseconds behind, and a
+	// playlist written right at the start would count as an earlier process's.
 	starts := failingFFmpeg(t, `case "$*" in *"-ss "[1-9]*) set --;; esac
-for a; do case "$a" in *v0-1080.m3u8.ffmpeg) echo '#EXTM3U' > "$a";; esac; done`, bt2020cStderr)
+for a; do case "$a" in *v0-1080.m3u8.ffmpeg) sleep 0.1; echo '#EXTM3U' > "$a";; esac; done`, bt2020cStderr)
 	var created sessionCreateResponse
 	if err := json.Unmarshal(postSession(web, "").Body.Bytes(), &created); err != nil {
 		t.Fatal(err)

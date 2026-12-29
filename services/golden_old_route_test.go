@@ -57,6 +57,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -203,6 +204,11 @@ var goldenRunDir = regexp.MustCompile(`(seek-[0-9]+\.[0-9]{3})-[0-9a-f]{16}\b`)
 // passthrough configuration of the replays).
 func goldenWeb(t *testing.T, configure func(*Web)) (*Web, *SessionManager, string) {
 	t.Helper()
+	// The type of a .ts file comes from the system's mime tables: Linux has
+	// Qt Linguist there, the machine the record was taken on MPEG-TS.
+	if err := mime.AddExtensionType(".ts", "video/mp2t"); err != nil {
+		t.Fatal(err)
+	}
 	out := t.TempDir()
 	for _, src := range goldenSources {
 		u, _ := url.Parse(goldenSourceURL(src.name))
