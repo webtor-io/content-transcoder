@@ -17,12 +17,13 @@ The transcoder uses a session-based model where each viewer creates a session vi
 7. Return `{ id, duration, video_route, route_reason }` to player
 
 Errors: content-level rejections (`ErrResolutionNotSupported`,
-`ErrTranscodingDisabled` — the source can never be transcoded by this
-deployment) return **415** with the reason as plain-text body, so upstream
+`ErrTranscodingDisabled`, `ErrBT2020CNotSupported` — the source can never
+be transcoded by this deployment) return **415** with the reason as plain-text body, so upstream
 UIs can show a specific message (web-ui maps the body to a localized error
 via `ClassifyError`). Transient internal failures return a generic **500**
 to avoid leaking internals. A refusal the route causes — the old route
-will not encode the video (over 1080p, or `DISABLE_VIDEO_TRANSCODING`) —
+will not encode the video (over 1080p, BT.2020 constant luminance, or
+`DISABLE_VIDEO_TRANSCODING`) —
 names the route reason in `X-Video-Route-Reason`; the body stays what it
 was. A source with nothing playable (`no video or audio stream`) is refused
 whatever the route and has no such header. When the transcoder's own look
@@ -748,6 +749,7 @@ ffmpeg -ss {time} -i {url} ... -c:v h264 -preset veryfast ... -ss 0 -map 0:{copi
     - **Known gap: passthrough.** A passthrough session copies AAC ≤ 2 ch into fMP4 too (`audioOutputFor`), so USAC / xHE-AAC goes to movenc, not ADTS: nothing refuses it (FFmpeg 8.1.2, the AOT 42 FATE vector copied into fMP4 HLS under `-xerror`: exit 0, init profile 41), the fallback never fires, and the master says `CODECS="mp4a.40.2"` for an AOT 42 stream. Whether a browser plays that is unverified. Deciding it needs the object type at probe time, which content-prober's `Stream` does not carry.
   - a muxer refusing a packet of a copied audio output (`[aost#…/copy @ …] Error submitting a packet to the muxer`), only when the session copies audio because the client declared it (`copiesDeclaredAudio`) → `EncodeAudio` and `Lenient`, on seek runs too (see [Audio](#audio-multichannel-aac-and-dolby), Fallback).
   - the mpegts muxer refusing the first copied H.264 packet of a seek run (`h264 bitstream malformed, no startcode found`) → `NormalizeH264`, which puts the copied video through `-bsf:v h264_metadata` (no options: it parses each packet into NAL units and writes them back, dropping whatever comes before the first start code). Seen on an MPEG-TS whose PES began with the tail of the access unit before the keyframe: read from the start the parser gives those bytes to the frame they belong to, after a seek it puts them in front of the keyframe, and every restart of the seek died on the same packet (exit 183). `h264_mp4toannexb`, which the message suggests, leaves an Annex B stream as it is. Measured on FFmpeg 8.1.3: the failing seek runs with the filter, every decoded frame the same as reading the file from the start. Unlike the others it applies to the source's seek runs only: a run from 0 keeps `-xerror`, under which a packet the filter cannot parse fails the run (`Failed to read unit`, exit 183) where the plain copy writes it (a synthetic MPEG-TS with one damaged slice header, FFmpeg 8.1.3: exit 0 without the filter, 183 with it). A run from 0 that hits the refusal itself fails as before.
+  - FFmpeg's scaler refusing a BT.2020 constant luminance video (`src: bt2020c` on the link to `auto_scale_N`; exit 218), only when a run from 0 died before its first segment (a source that changes to bt2020c midway dies on the same line, and plays up to there) → `RefuseBT2020C`: FFmpeg is not started for the source again, by a session already open either. A source that is bt2020c only at its beginning is refused as a whole too, though a seek past that part would play. `POST /session`, a seek, a legacy open and the variants of a legacy master opened before get **415**. The session whose run found it out gets 504 on the playlist it was waiting for and then the restart limit's 503 at once, not after five more starts: web-ui takes that 503 on a playlist for final, and would poll a 415 to its buffering deadline. Remembered like the other options: per source and variant, until the pod restarts or the 8192-entry map is dropped.
 
 ### Passthrough Mode (HEVC → fMP4)
 

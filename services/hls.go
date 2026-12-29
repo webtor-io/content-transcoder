@@ -123,6 +123,7 @@ var (
 	ErrTranscodingDisabled    = errors.New("video transcoding is disabled")
 	ErrResolutionNotSupported = errors.New("resolution over 1080p is not supported")
 	ErrNoPlayableStreams      = errors.New("no video or audio stream")
+	ErrBT2020CNotSupported    = errors.New("BT.2020 constant luminance video is not supported")
 )
 
 // textSubtitleCodecs are the subtitle codecs the webvtt encoder can take:
@@ -202,6 +203,10 @@ type ParamOptions struct {
 	// only (startLocked): a packet the filter cannot parse is an error,
 	// fatal under the -xerror of a run from 0, where the copy passed it on.
 	NormalizeH264 bool
+	// RefuseBT2020C refuses the source (ErrBT2020CNotSupported) instead of
+	// starting FFmpeg. Set after a run from 0 died on its colour matrix before
+	// the first segment (bt2020cRefused).
+	RefuseBT2020C bool
 }
 
 func (h *HLS) GetFFmpegParams(out string) ([]string, error) {
@@ -250,6 +255,9 @@ func (h *HLS) ffmpegParamsFor(out string, opts ParamOptions, gen string) ([]stri
 	}
 	if err := h.contentError(); err != nil {
 		return nil, err
+	}
+	if opts.RefuseBT2020C {
+		return nil, ErrBT2020CNotSupported
 	}
 	if h.passthrough {
 		return buildPassthroughParams(h, parsedURL, out, opts, gen)

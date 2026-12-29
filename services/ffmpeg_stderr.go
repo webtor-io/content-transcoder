@@ -67,6 +67,20 @@ func h264StartcodeMissing(tail string) bool {
 	return strings.Contains(tail, "h264 bitstream malformed, no startcode found")
 }
 
+// bt2020cPattern matches FFmpeg giving up on a video whose colour matrix is
+// BT.2020 constant luminance: the scaler it puts after the decoder does not
+// take that matrix (FFmpeg 8.1.4, libswscale/format.c sws_test_colorspace),
+// and libavfilter/avfiltergraph.c prints the link it could not settle.
+var bt2020cPattern = regexp.MustCompile(`-> 'auto_scale_\d+\.default':\s+Color spaces:\s+src: bt2020c\s`)
+
+// bt2020cRefused reports a run that died on bt2020cPattern. It reads the whole
+// stderr: with one encoded audio output the line is already out of stderrTail's
+// 15.
+func bt2020cRefused(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && bt2020cPattern.Match(data)
+}
+
 const (
 	// stderrTailBytes bounds what is read back from ffmpeg.err: the cause
 	// of a failure sits near the end, and a long run's stderr grew to 1.7 MB

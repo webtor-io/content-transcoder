@@ -457,7 +457,7 @@ func watchFirstSegment(playlist string, started time.Time, done <-chan struct{},
 	t := time.NewTicker(firstSegmentPoll)
 	defer t.Stop()
 	for {
-		if fi, err := os.Stat(playlist); err == nil && !fi.ModTime().Before(started) {
+		if writtenSince(playlist, started) {
 			d := time.Since(started)
 			metricRunFirstSegmentSeconds.WithLabelValues(mode, start).Observe(d.Seconds())
 			found(d)
@@ -469,6 +469,17 @@ func watchFirstSegment(playlist string, started time.Time, done <-chan struct{},
 		case <-t.C:
 		}
 	}
+}
+
+func writtenSince(path string, t time.Time) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.ModTime().Before(t)
+}
+
+// closedSegment reports whether the process started at started closed a segment
+// of the primary stream (see watchFirstSegment).
+func (r *TranscodeRun) closedSegment(started time.Time) bool {
+	return r.h != nil && len(r.h.primary) > 0 && writtenSince(r.h.primary[0].GetPlaylistPath(r.outputDir)+".ffmpeg", started)
 }
 
 // runMode is the run's metrics mode (runMode* constants), or "" when the run
@@ -560,6 +571,10 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		// was logged, 15% of runs failed with no trace of why. Read before
 		// done closes, so no restart can have truncated it yet.
 		metricFFmpegFailuresTotal.WithLabelValues(failureCause(tail, reason)).Inc()
+		// Only a run from 0 that gave nothing: a source that turns bt2020c
+		// midway dies on the same line, and plays up to there. The file, not
+		// firstSegment: its poll can miss a segment closed just before the end.
+		bt2020c := r.seekTime == 0 && !r.closedSegment(started) && bt2020cRefused(filepath.Join(r.outputDir, "ffmpeg.err"))
 		// A copied AAC stream the mpegts muxer cannot wrap: every restart
 		// would die the same way. The next start encodes the audio instead
 		// (a restart the player's next request triggers anyway), and so do
@@ -595,6 +610,9 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 		if r.seekTime > 0 && h264StartcodeMissing(tail) {
 			r.fallbacks.NormalizeH264 = true
 		}
+		if bt2020c {
+			r.fallbacks.RefuseBT2020C = true
+		}
 		after := r.fallbacks
 		r.mu.Unlock()
 		if after != before {
@@ -602,6 +620,7 @@ func (r *TranscodeRun) reapProcess(closers ...io.Closer) {
 				"encodeAudio":   after.EncodeAudio,
 				"lenient":       after.Lenient,
 				"normalizeH264": after.NormalizeH264,
+				"refuseBT2020C": after.RefuseBT2020C,
 			}).Warn("run: switching FFmpeg options for this source from the next start")
 			if r.onFallbacks != nil {
 				r.onFallbacks(fallbackKey(r.hashDir, r.h), after)
