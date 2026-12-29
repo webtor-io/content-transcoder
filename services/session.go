@@ -260,29 +260,6 @@ func (s *Session) Touch() {
 	s.mu.Unlock()
 }
 
-// noteSegmentServed resets the auto-restart budget: a produced segment is
-// proof the current run works, so earlier failed attempts stop counting.
-// noteDemand tells the session's run that a viewer asked for segment n.
-func (s *Session) noteDemand(n int) {
-	s.mu.Lock()
-	run := s.run
-	s.mu.Unlock()
-	if run != nil {
-		run.noteDemand(n)
-	}
-}
-
-// noteMediaDemand tells a passthrough run which segment file a viewer asked
-// for (pacing_media.go); other runs ignore it.
-func (s *Session) noteMediaDemand(filename string) {
-	s.mu.Lock()
-	run := s.run
-	s.mu.Unlock()
-	if run != nil {
-		run.noteMediaDemand(filename)
-	}
-}
-
 // notePrimaryServed counts a primary-stream segment served to the session
 // (session_segments_served, observed when the session is removed).
 func (s *Session) notePrimaryServed(filename string) {
@@ -298,6 +275,8 @@ func (s *Session) notePrimaryServed(filename string) {
 	s.mu.Unlock()
 }
 
+// noteSegmentServed resets the auto-restart budget: a produced segment is
+// proof the current run works, so earlier failed attempts stop counting.
 func (s *Session) noteSegmentServed() {
 	s.mu.Lock()
 	s.restartFails = 0
@@ -623,15 +602,26 @@ func isValidSessionPlaylist(data []byte) bool {
 // WaitForSegment polls until a segment file appears on disk with non-zero size.
 // Returns early if the FFmpeg run is no longer active.
 func (s *Session) WaitForSegment(ctx context.Context, filename string, timeout time.Duration) error {
-	filePath := s.SegmentPath(filename)
-	if filePath == "" {
+	s.mu.Lock()
+	run := s.run
+	s.mu.Unlock()
+	if run == nil {
 		return errors.New("no active run")
 	}
+	filePath := filepath.Join(run.OutputDir(), filename)
+	n, numErr := parseSegmentNumber("/" + filename)
 	deadline := time.After(timeout)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
+		// Pacing holds FFmpeg this far ahead of what viewers ask for. Noted on
+		// every poll: a process started meanwhile has no demand, and would be
+		// frozen before it gets to this segment.
+		if numErr == nil {
+			run.noteDemand(n)
+			run.noteMediaDemand(filename)
+		}
 		if info, err := os.Stat(filePath); err == nil && info.Size() > 0 {
 			s.noteSegmentServed()
 			return nil

@@ -663,7 +663,7 @@ A run is kept from getting too far ahead of its viewers (`services/pacing.go`).
 **Why.** Measured on 2026-09-25 over 16 h of runs released for inactivity: copy runs produced a median 11 min of media, and at least 93% of it could never have been watched. For audio-only runs it was 99%, with p90 5.8 h ahead of the viewer. All of that was torrent data read from a seeder and written to the node's disk, and for re-encodes it was also CPU taken from the other runs on the pod.
 
 **How.**
-- The run tracks demand: the furthest segment number any session has requested from it. `sessionSegmentHandler` records it through `Session.noteDemand`.
+- The run tracks demand: the furthest segment number any session has requested from it. `Session.WaitForSegment` records it, on every poll of the wait.
 - A per-process loop polls every second whether the primary stream's segment `demand + lead` exists.
   - If it does, FFmpeg's process group is frozen with `SIGSTOP`.
   - It is continued with `SIGCONT` once segment `demand + lead − 60 s` no longer exists, i.e. a viewer has come within 4 minutes. The 60 s gap is hysteresis, so the run advances in bursts of about a minute.
@@ -674,7 +674,7 @@ A run is kept from getting too far ahead of its viewers (`services/pacing.go`).
 - A frozen process's source connection is not held open forever when the seeder serves the file itself (from the torrent or its file cache). The input goes through torrent-http-proxy to the seeder, whose stall guard (`STREAM_STALL_TIMEOUT`, 10 min, checked every 30 s) counts the time its handler is blocked writing to a reader that stopped. Once the buffers between them fill, a run frozen for about 10 min has its stream cut. The cut shows on resume and is picked up with a Range request: torrent-http-proxy's body retry, else `-reconnect 1 -reconnect_on_network_error 1` on the input. On the torrent path the cut also releases the seeder's hold on the torrent, which drops it 600 s later if nothing else reads it, so a resume after ~20 min has the seeder load the torrent and connect to its peers again. A file Vault has never streams from the seeder: the seeder redirects to Vault's copy and torrent-http-proxy follows the redirect, so this guard does not apply and what cuts an idle stream is up to the storage endpoint.
 - The three stalled resumes (`run_resume_stalls_total`) captured on 2026-11-24/25 were source starvation, not the pause: the seeder had no data for the piece at the byte FFmpeg resumed at. An unpaced run would wait on the same piece, so turning pacing off does not remove the stall a viewer sees.
 - Stopping a frozen run needs nothing special. Stop cancels the run's context, and `exec.CommandContext` kills the process with `SIGKILL`, which a stopped process does not hold back.
-- A new process of the run (a restart) resets demand, because segment numbers start over.
+- A new process of the run (a restart) resets demand, because segment numbers start over. A request that is still waiting sets it again.
 - Speed (`transcoder_run_speed`, the `speed` field of `run: ffmpeg ended`) is media time over the time FFmpeg was allowed to run. FFmpeg's own `speed=` counts frozen time too.
 - Metrics:
   - `transcoder_runs_paused`: processes frozen right now;
