@@ -214,6 +214,19 @@ func (s *Session) Stop() {
 	s.releaseRunLocked()
 }
 
+// releaseIfIdle is Stop for a session without a request for longer than after,
+// checked together with the release: a request that came since the caller
+// looked keeps its run.
+func (s *Session) releaseIfIdle(after time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run == nil || time.Since(s.lastAccess) <= after {
+		return
+	}
+	s.logger.Info("sessionManager: releasing run due to inactivity")
+	s.releaseRunLocked()
+}
+
 // Close releases the run and removes the session's master playlist directory.
 func (s *Session) Close() {
 	s.mu.Lock()
@@ -238,34 +251,13 @@ func (s *Session) Close() {
 	s.logger.Info("session: closed")
 }
 
-// Touch updates the last access timestamp.
+// Touch updates the last access timestamp. The waits below call it on every
+// poll: a request may wait 5 min for a slow source, and the inactivity release
+// after 60 s took the run away from under it, a 504 for a viewer still there.
 func (s *Session) Touch() {
 	s.mu.Lock()
 	s.lastAccess = time.Now()
 	s.mu.Unlock()
-}
-
-// noteSegmentServed resets the auto-restart budget: a produced segment is
-// proof the current run works, so earlier failed attempts stop counting.
-// noteDemand tells the session's run that a viewer asked for segment n.
-func (s *Session) noteDemand(n int) {
-	s.mu.Lock()
-	run := s.run
-	s.mu.Unlock()
-	if run != nil {
-		run.noteDemand(n)
-	}
-}
-
-// noteMediaDemand tells a passthrough run which segment file a viewer asked
-// for (pacing_media.go); other runs ignore it.
-func (s *Session) noteMediaDemand(filename string) {
-	s.mu.Lock()
-	run := s.run
-	s.mu.Unlock()
-	if run != nil {
-		run.noteMediaDemand(filename)
-	}
 }
 
 // notePrimaryServed counts a primary-stream segment served to the session
@@ -283,6 +275,8 @@ func (s *Session) notePrimaryServed(filename string) {
 	s.mu.Unlock()
 }
 
+// noteSegmentServed resets the auto-restart budget: a produced segment is
+// proof the current run works, so earlier failed attempts stop counting.
 func (s *Session) noteSegmentServed() {
 	s.mu.Lock()
 	s.restartFails = 0
@@ -583,6 +577,7 @@ func (s *Session) waitForPlaylist(ctx context.Context, name string, timeout time
 
 		select {
 		case <-ticker.C:
+			s.Touch()
 		case <-deadline:
 			return nil, errPlaylistWaitTimeout
 		case <-ctx.Done():
@@ -607,15 +602,26 @@ func isValidSessionPlaylist(data []byte) bool {
 // WaitForSegment polls until a segment file appears on disk with non-zero size.
 // Returns early if the FFmpeg run is no longer active.
 func (s *Session) WaitForSegment(ctx context.Context, filename string, timeout time.Duration) error {
-	filePath := s.SegmentPath(filename)
-	if filePath == "" {
+	s.mu.Lock()
+	run := s.run
+	s.mu.Unlock()
+	if run == nil {
 		return errors.New("no active run")
 	}
+	filePath := filepath.Join(run.OutputDir(), filename)
+	n, numErr := parseSegmentNumber("/" + filename)
 	deadline := time.After(timeout)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
+		// Pacing holds FFmpeg this far ahead of what viewers ask for. Noted on
+		// every poll: a process started meanwhile has no demand, and would be
+		// frozen before it gets to this segment.
+		if numErr == nil {
+			run.noteDemand(n)
+			run.noteMediaDemand(filename)
+		}
 		if info, err := os.Stat(filePath); err == nil && info.Size() > 0 {
 			s.noteSegmentServed()
 			return nil
@@ -632,6 +638,7 @@ func (s *Session) WaitForSegment(ctx context.Context, filename string, timeout t
 
 		select {
 		case <-ticker.C:
+			s.Touch()
 		case <-deadline:
 			return errors.Errorf("timeout waiting for segment %s", filename)
 		case <-ctx.Done():

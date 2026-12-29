@@ -144,8 +144,7 @@ func (m *SessionManager) checkInactivity() {
 	m.mu.Unlock()
 
 	for _, s := range toRelease {
-		s.logger.Info("sessionManager: releasing run due to inactivity")
-		s.Stop()
+		s.releaseIfIdle(sessionInactivityRelease)
 	}
 
 	for _, id := range toRemove {

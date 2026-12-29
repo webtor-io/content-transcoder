@@ -421,7 +421,7 @@ func (r *TranscodeRun) watchProcessGenLocked(gen string, closers ...io.Closer) {
 	if r.h != nil && r.h.cfg != nil && r.h.cfg.paceLead > 0 && len(r.h.primary) > 0 && r.cmd != nil && r.cmd.Process != nil {
 		tm := currentPaceTiming()
 		if r.h.passthrough {
-			go r.paceMedia(r.cmd.Process.Pid, r.h.cfg.paceLead, r.done, tm)
+			go r.paceMedia(r.cmd.Process.Pid, r.h.cfg.paceLead, r.done, tm, r.started)
 		} else {
 			go r.pace(r.cmd.Process.Pid, r.h.cfg.paceLead, r.done, r.runMode(), tm, r.staleSegments())
 		}

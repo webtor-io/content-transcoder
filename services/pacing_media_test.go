@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -31,6 +32,12 @@ func (p mediaPlaylist) write(t *testing.T, dir string) {
 	// Written whole, like hlsenc with temp_file.
 	tmp := filepath.Join(dir, p.stream+".m3u8.ffmpeg.tmp")
 	if err := os.WriteFile(tmp, []byte(b.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Linux stamps files a few ms behind time.Now, which would put one written
+	// right after the process started before it.
+	now := time.Now().Add(time.Second)
+	if err := os.Chtimes(tmp, now, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmp, filepath.Join(dir, p.stream+".m3u8.ffmpeg")); err != nil {
@@ -297,4 +304,52 @@ func TestMediaDemand_ResetOnRestart(t *testing.T) {
 	if r.mediaDemand != nil {
 		t.Errorf("media demand survived the restart: %v", r.mediaDemand)
 	}
+}
+
+// A process started again in the run's directory finds the playlist of the one
+// before it. That media isn't its own, so it isn't frozen for it.
+func TestMediaPace_IgnoresTheLastProcessPlaylist(t *testing.T) {
+	fastPacing(t)
+	r := passthroughRun(t, 40*time.Second)
+	video := mediaPlaylist{stream: "v0-2160", dur: 10, n: 50}
+	video.write(t, r.outputDir)
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(r.outputDir, "v0-2160.m3u8.ffmpeg"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	startFakeProcess(t, r, "sleep", "30")
+	defer r.Stop()
+	pid := r.cmd.Process.Pid
+	never(t, "frozen with nothing produced", func() bool { return stopped(t, pid) })
+	video.write(t, r.outputDir)
+	eventually(t, "frozen by its own media", func() bool { return stopped(t, pid) })
+	// The run dir can be dropped to free the disk. FFmpeg has to run to find
+	// out and end, or nothing starts it again.
+	if err := os.RemoveAll(r.outputDir); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "let go", func() bool { return !stopped(t, pid) })
+}
+
+// A viewer who waits for a segment of a passthrough run is known to a process
+// started meanwhile, as TestSegmentRequestKeepsItsDemand has it for the others.
+func TestMediaDemand_KeptOverRestart(t *testing.T) {
+	r := passthroughRun(t, 40*time.Second)
+	startFakeProcess(t, r, "sleep", "30")
+	defer r.Stop()
+	s := &Session{run: r}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = s.WaitForSegment(ctx, "a0-40.m4s", time.Minute) }()
+	defer func() { cancel(); <-done }()
+	wanted := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.mediaDemand["a0.m3u8"] == 40
+	}
+	eventually(t, "wanted", wanted)
+	r.mu.Lock()
+	r.mediaDemand = nil // as watchProcessGenLocked does
+	r.mu.Unlock()
+	eventually(t, "wanted again", wanted)
 }
