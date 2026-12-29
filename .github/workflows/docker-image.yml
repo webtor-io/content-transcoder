@@ -2,6 +2,7 @@ name: Docker Image CI
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches:
       - 'master'
@@ -9,7 +10,32 @@ on:
       - 'v*'
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The playlist tests are skipped without FFmpeg. Take the build the image ships (musl, so it
+      # runs through its own loader), not the runner's older one.
+      - name: FFmpeg from the image's base
+        run: |
+          sudo mkdir /opt/ffmpeg
+          docker export "$(docker create jrottenberg/ffmpeg:8-alpine)" | sudo tar -x -C /opt/ffmpeg
+          for tool in ffmpeg ffprobe; do
+            printf '#!/bin/sh\nr=/opt/ffmpeg\nexec $r/lib/ld-musl-x86_64.so.1 --library-path $r/usr/local/lib:$r/usr/lib:$r/lib $r/usr/local/bin/%s "$@"\n' $tool | sudo tee /usr/local/bin/$tool > /dev/null
+            sudo chmod +x /usr/local/bin/$tool
+            $tool -version | head -1
+          done
+      - run: go test -race -count=1 ./...
+
   docker:
+    needs: test
+    if: github.event_name != 'pull_request'
     uses: webtor-io/.github/.github/workflows/docker-multiarch.yml@main
     permissions:
       contents: read
