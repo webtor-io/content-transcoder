@@ -723,7 +723,8 @@ func (r *TranscodeRun) Cleanup() {
 }
 
 // cleanup is Cleanup with the run outcome to record if FFmpeg is still
-// running: the idle reaper passes released_idle, everything else is killed.
+// running: released_idle for a run no session holds (the idle reaper, a seek
+// away from an audio run), everything else is killed.
 func (r *TranscodeRun) cleanup(reason string) {
 	r.mu.Lock()
 	r.stopLocked(reason)

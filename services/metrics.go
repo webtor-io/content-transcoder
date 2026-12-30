@@ -20,7 +20,7 @@ const metricsNamespace = "transcoder"
 // recorded per process, when it is reaped (TranscodeRun.reapProcess).
 const (
 	runOutcomeFinished     = "finished"      // walked the source to its end, exit 0
-	runOutcomeReleasedIdle = "released_idle" // stopped by the run reaper after the grace period
+	runOutcomeReleasedIdle = "released_idle" // stopped because no session holds it: by the run reaper after the grace period, or at once when a seek left an audio run
 	runOutcomeKilled       = "killed"        // stopped by us for another reason (shutdown, explicit Stop)
 	runOutcomeFailed       = "failed"        // exited on its own with an error or a signal we did not send
 )

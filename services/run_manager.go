@@ -183,7 +183,9 @@ func (m *RunManager) Acquire(hashDir string, seekTime float64, sourceURL string,
 	m.mu.Unlock()
 
 	if err := run.Start(); err != nil {
-		m.dropFailedStart(key, run)
+		// Start makes the directory before the arguments that refuse a
+		// source (415, 503): kept, each refused request would leave one.
+		m.drop(run, runOutcomeKilled)
 		return nil, err
 	}
 
@@ -193,24 +195,25 @@ func (m *RunManager) Acquire(hashDir string, seekTime float64, sourceURL string,
 	return run, nil
 }
 
-// dropFailedStart takes back the reference Acquire gave the new run under
-// key whose start failed, and retires the run with its directory: Start
-// makes the directory before the arguments that refuse a source (415, 503),
-// and every run has a directory of its own, so each refused request would
-// leave one. Unless a session of the key took the run meanwhile: it is then
-// that session's, released and reaped as any run -- cleaned up here, a run
-// that session went on to start would lose its process and files.
-func (m *RunManager) dropFailedStart(key string, run *TranscodeRun) {
+// drop is Release without the grace period: it takes back a reference and,
+// if that was the last, retires the run at once with its process and
+// directory. Unless another session holds the run: it is then that
+// session's, released and reaped as any run -- cleaned up here, it would
+// lose its process and files. The references are counted under m.mu, where
+// Acquire adds one, so a run being retired is never handed out: a session
+// back at the key gets it before that, or a new one after. outcome is what
+// to record for a process still running. Waits for that process to end.
+func (m *RunManager) drop(run *TranscodeRun, outcome string) {
 	run.Release()
 	m.mu.Lock()
-	mr, ok := m.runs[key]
+	mr, ok := m.runs[run.key]
 	retire := ok && mr.run == run && run.RefCount() <= 0
 	if retire {
-		delete(m.runs, key)
+		delete(m.runs, run.key)
 	}
 	m.mu.Unlock()
 	if retire {
-		run.Cleanup()
+		run.cleanup(outcome)
 	}
 }
 

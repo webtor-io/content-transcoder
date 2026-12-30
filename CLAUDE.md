@@ -58,7 +58,7 @@ Player                          Server
 
 Multiple sessions for the same source URL and seek position share a single FFmpeg process via `RunManager`:
 
-- **TranscodeRun** (`transcode_run.go`) — One FFmpeg process writing to `{hashDir}/runs/seek-{time}-{random}/` (a directory per run object: `hashDir` is shared by the pods of a node, and a cleanup must not remove another run's files). Reference-counted; cleanup after 30s grace period when last session detaches.
+- **TranscodeRun** (`transcode_run.go`) — One FFmpeg process writing to `{hashDir}/runs/seek-{time}-{random}/` (a directory per run object: `hashDir` is shared by the pods of a node, and a cleanup must not remove another run's files). Reference-counted; cleanup after 30s grace period when last session detaches, at once when a seek leaves a running audio run (memory; see docs/session-transcoding.md, Grace Period).
 - **RunManager** (`run_manager.go`) — Pool of TranscodeRuns keyed by `(hashDir, seekTime)`. `Acquire()` returns existing or creates new; `Release()` decrements refcount.
 - **Seek quantization** — Seek times are rounded to 30s boundaries so nearby seeks share a run.
 
