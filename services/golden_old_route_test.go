@@ -33,7 +33,10 @@ package services
 //     subtitle output (h264-2160-eac3-subs: 0:2 subrip and 0:4 ass; the PGS
 //     track has no output);
 //   - every run limits what its source may be: "-format_whitelist" and
-//     inputFormats before "-reconnect" (all args and seek_args).
+//     inputFormats before "-reconnect" (all args and seek_args);
+//   - every MPEG-TS output has a fixed service name: "-metadata",
+//     "service_name=Service01" after its "-segment_format" (all args and
+//     seek_args).
 //
 // Declared audio (decode=aac51, ac3, ec3) is not in this record: the
 // record is the old route without a declaration, and it stays so for every
