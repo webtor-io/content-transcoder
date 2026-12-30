@@ -194,9 +194,9 @@ func TestAudioCodecParams(t *testing.T) {
 	// does not.
 	args := strings.Join(ffmpegParams(t, h), " ")
 	for _, want := range []string{
-		"-map 0:1 -f segment -segment_time 4 -segment_list_type hls -segment_list /out/a0.m3u8 -muxdelay 0 -segment_format mpegts -c:a copy /out/a0-%d.ts",
-		"-map 0:2 -f segment -segment_time 4 -segment_list_type hls -segment_list /out/a1.m3u8 -muxdelay 0 -segment_format mpegts -break_non_keyframes 1 -c:a libfdk_aac -ac 6 -b:a 384k /out/a1-%d.ts",
-		"-map 0:3 -f segment -segment_time 4 -segment_list_type hls -segment_list /out/a2.m3u8 -muxdelay 0 -segment_format mpegts -c:a copy /out/a2-%d.ts",
+		"-map 0:1 -f segment -segment_time 4 -segment_list_type hls -segment_list /out/a0.m3u8 -muxdelay 0 -segment_format mpegts -metadata service_name=Service01 -c:a copy /out/a0-%d.ts",
+		"-map 0:2 -f segment -segment_time 4 -segment_list_type hls -segment_list /out/a1.m3u8 -muxdelay 0 -segment_format mpegts -metadata service_name=Service01 -break_non_keyframes 1 -c:a libfdk_aac -ac 6 -b:a 384k /out/a1-%d.ts",
+		"-map 0:3 -f segment -segment_time 4 -segment_list_type hls -segment_list /out/a2.m3u8 -muxdelay 0 -segment_format mpegts -metadata service_name=Service01 -c:a copy /out/a2-%d.ts",
 	} {
 		if !strings.Contains(args, want) {
 			t.Errorf("argv lacks %q:\n%s", want, args)

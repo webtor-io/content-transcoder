@@ -452,6 +452,12 @@ func (h *HLSStream) ffmpegParams(out string, opts ParamOptions) []string {
 		"-muxdelay", "0",
 		"-segment_format", h.GetSegmentFormat(),
 	}
+	if h.GetSegmentFormat() == "mpegts" {
+		// FFmpeg names the MPEG-TS service after the source's service_name or
+		// title tag, and refuses the header when that is over 255 bytes: such
+		// a source never played. The name is FFmpeg's own for an untitled one.
+		params = append(params, "-metadata", "service_name=Service01")
+	}
 
 	// For transcoded streams (not copy), force exact segment boundaries
 	codec := h.codecParams(opts)

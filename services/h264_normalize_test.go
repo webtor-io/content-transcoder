@@ -62,7 +62,7 @@ func TestNormalizeH264_OnlyTheCopiedH264Video(t *testing.T) {
 	}
 	copied := testHLS(testStream(0, "video", "h264"), testStream(1, "audio", "aac"))
 	j := args(copied, on)
-	if !strings.Contains(j, "-segment_format mpegts -bsf:v h264_metadata -c:v copy /out/v0-1080-%d.ts") || strings.Count(j, "h264_metadata") != 1 {
+	if !strings.Contains(j, "-segment_format mpegts -metadata service_name=Service01 -bsf:v h264_metadata -c:v copy /out/v0-1080-%d.ts") || strings.Count(j, "h264_metadata") != 1 {
 		t.Errorf("the copied H.264 output, and only it, must get h264_metadata: %s", j)
 	}
 	if j := args(copied, ParamOptions{}); strings.Contains(j, "-bsf") {
