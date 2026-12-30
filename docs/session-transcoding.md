@@ -455,8 +455,8 @@ opened **now** passes through:
 ### Seek (POST /session/{id}/seek?t=...)
 
 1. Quantize seek time to 30s boundary (`quantizeSeekTime`)
-2. Release current `TranscodeRun` (only after new one is acquired)
-3. Acquire new `TranscodeRun` at quantized position
+2. Acquire new `TranscodeRun` at quantized position. If it does not start, the session stays on its current run
+3. Release the previous one: a video run gets its grace period, an audio run nobody else is on is stopped at once (see [Grace Period](#grace-period))
 4. Player reloads HLS from new position
 
 ### Segment Request (GET /session/{id}/{segment}.ts)
@@ -464,7 +464,7 @@ opened **now** passes through:
 1. Update `lastAccess` and `.touch` file
 2. If FFmpeg is not running → re-acquire run at current `seekTime`
 3. Wait for segment file to appear on disk (200ms polling, 5min timeout)
-4. Return early if FFmpeg exits without producing the segment
+4. Return early (504) if FFmpeg exits without producing the segment, or if the run waited on is retired after a seek left it: its directory is gone, and polling it to the timeout would also hold the session from the inactivity release
 5. Serve the file of the session's current run (`serveSegment`): `Cache-Control: no-cache`, a strong `ETag`, no `Last-Modified`
 
 #### Caching: validators name the run, not a date
@@ -529,7 +529,7 @@ This fallback only protects the video from a subtitle track that is slow. A subt
 
 - **60s idle** → Session releases its run (FFmpeg may continue for other sessions). A request still waiting for a playlist, a segment or the passthrough master is not idle, for as long as its own wait lasts (up to 5 min)
 - **10min idle** → Session removed entirely
-- **Run with 0 refs** → 30s grace period, then FFmpeg stopped and directory cleaned
+- **Run with 0 refs** → 30s grace period, then FFmpeg stopped and directory cleaned. An audio run left by a seek: at once (see [Grace Period](#grace-period))
 
 ### Unknown session: the 404 is held
 
@@ -624,7 +624,7 @@ for this are capped at 4096, each cut to 64 bytes.
 
 A `TranscodeRun` is one FFmpeg process writing segments to `{hashDir}/runs/seek-{time}-{random}/` (a passthrough run: `{hashDir}/runs/hevc-seek-{time}-{random}/`). It is reference-counted — multiple sessions can share it.
 
-**Each run object has a directory of its own** (the random part, made once in `newTranscodeRun`). `hashDir` is on the node's hostPath, shared by every transcoder pod of the node, and a run's cleanup removes its directory whole. Named by key alone, the directory was also the one of the same key's run on the other pod of a rollout, and of the run created here while a reaped one of the key was still being cleaned up (the reaper deletes the run from the map, then stops FFmpeg for up to 2 s, then removes the directory): the cleanup deleted the segments the other run was serving, and its viewers got 504s (2026-11-23: 28 in one session through a rollout). Sessions never shared a run across pods (a session lives on one pod), only the directory, so nothing is lost by it. A directory left by a pod that died without its shutdown (SIGKILL, OOM) is no longer reused by the next run of its key; it goes with the `hashDir` when the external cleaner drops it. A new run whose start fails (the route's 415 or 503: Start makes the directory before the arguments refuse) is cleaned up at once with its directory (`RunManager.dropFailedStart`), or every refused request would leave one; if a session of the key took the run meanwhile, the run is that session's and is reaped as any other.
+**Each run object has a directory of its own** (the random part, made once in `newTranscodeRun`). `hashDir` is on the node's hostPath, shared by every transcoder pod of the node, and a run's cleanup removes its directory whole. Named by key alone, the directory was also the one of the same key's run on the other pod of a rollout, and of the run created here while a reaped one of the key was still being cleaned up (the reaper deletes the run from the map, then stops FFmpeg for up to 2 s, then removes the directory): the cleanup deleted the segments the other run was serving, and its viewers got 504s (2026-11-23: 28 in one session through a rollout). Sessions never shared a run across pods (a session lives on one pod), only the directory, so nothing is lost by it. A directory left by a pod that died without its shutdown (SIGKILL, OOM) is no longer reused by the next run of its key; it goes with the `hashDir` when the external cleaner drops it. A new run whose start fails (the route's 415 or 503: Start makes the directory before the arguments refuse) is cleaned up at once with its directory (`RunManager.drop`), or every refused request would leave one; if a session of the key took the run meanwhile, the run is that session's and is reaped as any other.
 
 ### Run Identity
 
@@ -655,6 +655,14 @@ Viewer B closes              → Release(Run#1, refCount=0) → grace 30s → cl
 ### Grace Period
 
 When refCount drops to 0, the run enters a 30-second grace period before cleanup. This allows a viewer who seeks away and then seeks back to reuse the same run without restarting FFmpeg.
+
+**Not for an audio run left by a seek** (`Session.Seek`, `RunManager.drop`). If FFmpeg is still running and no other session holds the run, it is stopped and its directory removed as soon as the new run has started, in the background.
+
+- **Why.** FFmpeg keeps the sample index of the whole file in memory: about 600 MiB for a 200 h M4B, twice that while it starts. Pacing does not give it back, since a frozen process keeps its memory. A listener looking for a place in such a book left one process per seek for 30–40 s: five of them brought a pod with a 4 GiB limit to 3992 MiB, six got one killed.
+- **What it costs.** About 6% of abandoned audio runs were sought back to within the grace period. Those seeks now start a new run: the first segment of an audio seek takes 0.57 s at the median, about 2.4 s for the longest books. A video encode takes 7 s at the median and 23 s at p90, so video keeps the grace period.
+- **What keeps it as before.** A run another session holds only loses a reference. A completed run has no process and no memory to give back. A run released for any other reason (inactivity, a closed session) is one per session, not one per seek.
+- A seek straight back to the place left either takes the old run before it is retired or gets a new one; a run being retired is never handed out.
+- The process is counted as `released_idle` in `runs_total`: nobody was on it. `killed` stays for the stops that end a run under its viewers or at shutdown.
 
 ### Pacing
 
@@ -878,7 +886,7 @@ The player tracks `seekOffset` — the quantized seek position. Displayed time =
 | `sessionSegDuration` | 4s | session.go | HLS segment duration |
 | `sessionInactivityRelease` | 60s | session_manager.go | Release run after inactivity |
 | `sessionInactivityExpiry` | 10min | session_manager.go | Remove session after inactivity |
-| `runGracePeriod` | 30s | run_manager.go | Keep idle run alive for reuse |
+| `runGracePeriod` | 30s | run_manager.go | Keep idle run alive for reuse (not an audio run left by a seek) |
 | `runGracefulStopTimeout` | 2s | transcode_run.go | SIGTERM → SIGKILL timeout |
 | `defaultUnknownSessionDelay` | 2s | unknown_session.go | Hold of a playlist/segment 404 for a session this pod does not hold (`UNKNOWN_SESSION_DELAY`) |
 | `unknownSessionLogEvery` | 10min | unknown_session.go | One tarpit log line per unknown session id per period |
@@ -892,7 +900,7 @@ the prom port (8083, `--use-prom`, `httpprom` in the chart). Namespace
 | Metric | Meaning |
 |---|---|
 | `sessions_total`, `sessions_active` | Sessions created / held by the SessionManager |
-| `runs_total{outcome}` | FFmpeg processes that ended: `finished` (source done), `released_idle` (run reaper), `killed` (shutdown, explicit Stop), `failed` (died on its own) |
+| `runs_total{outcome}` | FFmpeg processes that ended: `finished` (source done), `released_idle` (no session on it: the run reaper, or a seek away from an audio run), `killed` (shutdown, explicit Stop), `failed` (died on its own) |
 | `runs_active` | FFmpeg processes running |
 | `ffmpeg_exits_total{reason}` | How the process ended: `ok`, `error` (non-zero), `signal` |
 | `playlist_waits_total{outcome,kind}` | `WaitForPlaylist` results: `ok`/`timeout`/`not_running`/`canceled` × `variant`/`subtitle` (subtitle timeouts are expected, see `emptySubtitlePlaylist`) |

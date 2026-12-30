@@ -201,9 +201,21 @@ func (s *Session) Seek(seekTime float64) error {
 	}
 
 	// Release old run only after successful acquire
-	if oldRun != nil {
-		s.runMgr.Release(oldRun)
+	if oldRun == nil {
+		return nil
 	}
+	if oldRun.runMode() == runModeAudio && oldRun.IsRunning() {
+		// No grace period: FFmpeg holds the sample index of the whole file,
+		// ~600 MiB for a 200 h M4B, frozen by pace or not, and a listener
+		// looking for a place left one per seek until the pod was out of
+		// memory. The grace buys little here: an audio run starts in about
+		// half a second (a video encode in 7), and 6% are sought back to.
+		// A completed run holds no process and is left to the reaper. In
+		// the background, as the stop waits for the process and mu is held.
+		go s.runMgr.drop(oldRun, runOutcomeReleasedIdle)
+		return nil
+	}
+	s.runMgr.Release(oldRun)
 	return nil
 }
 
@@ -600,7 +612,8 @@ func isValidSessionPlaylist(data []byte) bool {
 }
 
 // WaitForSegment polls until a segment file appears on disk with non-zero size.
-// Returns early if the FFmpeg run is no longer active.
+// Returns early if the FFmpeg run is no longer active, or is retired with its
+// files after the session left it.
 func (s *Session) WaitForSegment(ctx context.Context, filename string, timeout time.Duration) error {
 	s.mu.Lock()
 	run := s.run
@@ -639,6 +652,11 @@ func (s *Session) WaitForSegment(ctx context.Context, filename string, timeout t
 		select {
 		case <-ticker.C:
 			s.Touch()
+		case <-run.runCtx.Done():
+			// IsRunning above is about the session's run, and a seek made that
+			// another one: this wait would poll a deleted directory to its
+			// deadline, holding the session from the inactivity release.
+			return errors.Errorf("run is gone, segment %s not available", filename)
 		case <-deadline:
 			return errors.Errorf("timeout waiting for segment %s", filename)
 		case <-ctx.Done():
