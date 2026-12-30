@@ -236,6 +236,30 @@ func TestDropLeavesNewerRunOfKey(t *testing.T) {
 	}
 }
 
+// A session coming back to the key takes the run (Acquire) after the leaving
+// one gave its reference back and before drop counts them: the run stays.
+func TestDropLeavesRunTakenBack(t *testing.T) {
+	m := NewRunManager()
+	dir := t.TempDir()
+	run := newTranscodeRun(runKey(dir, 0), dir, 0, "", nil)
+	run.AddRef()
+	m.runs[run.key] = &managedRun{run: run}
+	m.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.drop(run, runOutcomeKilled)
+	}()
+	eventually(t, "the leaving session's reference is dropped", func() bool { return run.RefCount() == 0 })
+	run.AddRef() // as Acquire does, under m.mu
+	m.mu.Unlock()
+	defer m.CloseAll()
+	<-done
+	if _, ok := inManager(m, run); !ok || run.runCtx.Err() != nil {
+		t.Error("a run taken back is retired under the session that took it")
+	}
+}
+
 // Seek holds the session's lock, and with it every request of the session: it
 // must not wait for the old process to end, which can take 2 s.
 func TestSeekDoesNotWaitForTheStop(t *testing.T) {
